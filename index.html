@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>محادثة بين رقمين</title>
+<style>
+:root{color-scheme:light dark;--bg:#e8eef2;--card:#fff;--ink:#14232e;--me:#0e6b75}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1a21;--card:#1b2a33;--ink:#e6eef2;--me:#1d8791}}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif;display:flex;flex-direction:column;max-width:640px;margin:auto}
+header{background:var(--card);padding:10px;display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}
+input,button{font:inherit;border:0;border-radius:12px;padding:11px}
+input{background:var(--card);color:var(--ink);width:100%;min-width:0}
+button{background:var(--me);color:#fff;cursor:pointer}
+#login,#newForm{padding:16px;display:flex;flex-direction:column;gap:10px}
+#chat{flex:1;min-height:0;display:flex;flex-direction:column}
+#list{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:6px}
+.m{max-width:80%;padding:8px 12px;border-radius:14px;background:var(--card);align-self:flex-end;white-space:pre-wrap;overflow-wrap:anywhere}
+.m.me{background:var(--me);color:#fff;align-self:flex-start}
+.m img{display:block;max-width:100%;border-radius:8px}
+#send{display:flex;gap:8px;padding:8px}
+#note{text-align:center;margin:0;padding:6px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><b id="who">محادثة بين رقمين</b><span id="tools" hidden><button id="change" hidden>تغيير رقم المستلم</button> <button id="out">تسجيل خروج</button></span></header>
+<p id="note"></p>
+<form id="login">
+<input id="num" type="tel" dir="ltr" placeholder="رقمك" required>
+<input id="pass" type="password" dir="ltr" placeholder="كلمة السر" required>
+<button>دخول</button>
+</form>
+<div id="chat" hidden>
+<form id="newForm" hidden><input id="newNum" type="tel" dir="ltr" placeholder="رقم المستلم" required><button>حفظ</button></form>
+<div id="list"></div>
+<form id="send"><button type="button" id="pick">📷</button><input id="file" type="file" accept="image/*" hidden><input id="text" placeholder="اكتب رسالة" autocomplete="off" maxlength="2000"><button>إرسال</button></form>
+</div>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+firebase.initializeApp({apiKey:"AIzaSyClIsPEBYNdCb5sLjOs_ypKae0WPop2I2o",authDomain:"ahmed-chat-ef079.firebaseapp.com",projectId:"ahmed-chat-ef079",appId:"1:184418187514:web:5fb0d6f4b4adb450867143"});
+const auth=firebase.auth(),db=firebase.firestore(),config=db.doc('config/chat');
+const $=id=>document.getElementById(id);
+const norm=s=>s.replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\D/g,'');
+const note=t=>$('note').textContent=t;
+let me='',owner=false,peer='',stops=[];
+function stop(){stops.forEach(f=>f());stops=[];$('list').textContent=''}
+function listen(){
+  return db.collection('chats/'+peer+'/messages').orderBy('t','desc').limit(100).onSnapshot(s=>{
+    $('list').textContent='';
+    s.docs.reverse().forEach(x=>{
+      const m=x.data(),d=document.createElement('div');
+      d.className='m'+(m.from===me?' me':'');d.textContent=m.text||'';
+      if(/^data:image\/jpeg;base64,/.test(m.img)){const i=document.createElement('img');i.src=m.img;i.onload=()=>$('list').scrollTop=$('list').scrollHeight;d.append(i)}
+      $('list').append(d);
+    });
+    $('list').scrollTop=$('list').scrollHeight;
+  },()=>note('لا توجد صلاحية لقراءة الرسائل.'));
+}
+auth.onAuthStateChanged(async u=>{
+  stop();$('login').hidden=!!u;$('chat').hidden=!u;$('tools').hidden=!u;$('newForm').hidden=true;
+  if(!u){$('who').textContent='محادثة بين رقمين';return}
+  me=u.email.split('@')[0];peer='';
+  try{await config.set({owner:me},{merge:true});owner=true}catch(e){owner=false}
+  $('change').hidden=!owner;
+  let msgStop=null;
+  const cfgStop=config.onSnapshot(s=>{
+    const d=s.data()||{},next=d.peer?(owner?d.peer:me):'';
+    if(msgStop){msgStop();msgStop=null}
+    peer=next;$('list').textContent='';
+    $('who').textContent=peer?'محادثة مع '+(owner?peer:d.owner):'محادثة';
+    if(peer){note('');msgStop=listen()}else{note('اضغط «تغيير رقم المستلم» واكتب الرقم.');$('newForm').hidden=false}
+  },()=>note('هذا الرقم غير مسموح له بالمحادثة حاليًا.'));
+  stops=[cfgStop,()=>msgStop&&msgStop()];
+});
+$('login').onsubmit=async e=>{
+  e.preventDefault();note('جارٍ الدخول…');
+  try{await auth.signInWithEmailAndPassword(norm($('num').value)+'@example.com',$('pass').value);$('pass').value='';note('')}
+  catch(err){note('الرقم أو كلمة السر غير صحيحة.')}
+};
+$('out').onclick=()=>{note('');auth.signOut()};
+$('change').onclick=()=>$('newForm').hidden=!$('newForm').hidden;
+$('newForm').onsubmit=async e=>{
+  e.preventDefault();const n=norm($('newNum').value);
+  if(n.length<8||n===me)return note('اكتب رقمًا صحيحًا غير رقمك.');
+  try{await config.set({peer:n},{merge:true});$('newNum').value='';$('newForm').hidden=true}
+  catch(err){note('تعذّر الحفظ.')}
+};
+async function put(data){
+  if(!peer)return false;
+  try{await db.collection('chats/'+peer+'/messages').add({from:me,t:Date.now(),...data});note('');return true}
+  catch(e){note('لم تُرسل الرسالة.');return false}
+}
+$('send').onsubmit=e=>{
+  e.preventDefault();const t=$('text').value.trim();if(!t)return;
+  $('text').value='';put({text:t}).then(ok=>{if(!ok)$('text').value=t});
+};
+$('pick').onclick=()=>$('file').click();
+$('file').onchange=async()=>{
+  const f=$('file').files[0];$('file').value='';if(!f)return;
+  try{
+    const b=await createImageBitmap(f);
+    for(let side=1200;side>200;side*=.75){
+      const k=Math.min(1,side/Math.max(b.width,b.height)),c=document.createElement('canvas');
+      c.width=b.width*k;c.height=b.height*k;c.getContext('2d').drawImage(b,0,0,c.width,c.height);
+      const img=c.toDataURL('image/jpeg',.7);
+      if(img.length<200000){await put({img});return}
+    }
+    note('الصورة كبيرة جدًا.');
+  }catch(e){note('تعذّر فتح الصورة.')}
+};
+</script>
+</body>
+</html>
